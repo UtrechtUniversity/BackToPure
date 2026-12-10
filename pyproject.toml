@@ -16,6 +16,7 @@ dependencies = [
   "tenacity",
   "python-dateutil",
   "nameparser",
+  "langdetect==1.0.9",
 ]
 
 [project.optional-dependencies]

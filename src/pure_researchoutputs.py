@@ -418,6 +418,16 @@ def construct_research_output_json(row):
         "systemName": "ResearchOutput"
     }
 
+    if row.get("type") == "article":
+        if row.get("abstract"):
+            research_output["abstract"] = {"en_GB": row["abstract"]}
+        if row.get("pages"):
+            research_output["pages"] = row["pages"]
+        access = row.get("doi_access", "unknown")
+        research_output["electronicVersions"][0]["accessType"]["uri"] = (
+            "/dk/atira/pure/core/openaccesspermission/" + access
+        )
+
     # Only articles get a journal UUID assigned (see unique_fields_per_type).
     # Reading row['journal'] unconditionally raised KeyError for every book,
     # conference proceeding and dissertation, which a broad except swallowed:
@@ -877,7 +887,8 @@ def df_to_pure(df):
                             'to_be_updated': 'x',
                             'updated': ' ',
                             'doi': row['doi'],
-                            'title': row['title']
+                            'title': row['title'],
+                            'abstract_for_review': row.get('abstract_for_review', '')
                         })
 
                         success += 1

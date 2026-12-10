@@ -341,3 +341,11 @@ SOFTWARE.
 
 ## Contribution
 Feel free to open issues and submit pull requests to improve the project.
+
+### OpenAlex metadata for new journal articles
+
+BackToPure maps the publication language to a supported Pure classification and uses the configured default for an unmapped language. It preserves page labels and joins distinct first and last pages with a hyphen. Missing pages or abstracts do not prevent import.
+
+The importer reconstructs abstracts from OpenAlex word positions. Pure at UU accepts the abstract locale `en_GB`. BackToPure checks the text itself with a local language detector. It proposes an English abstract for texts of at least eight words with an English score of at least 0.95. Other reconstructed texts appear in the review CSV under `abstract_for_review`.
+
+The DOI access type describes the publisher version. The importer checks that the primary location is a journal, identifies the published version and points to the same DOI. An open location together with gold, diamond, hybrid or bronze status yields `open`. A non-open location together with closed status yields `closed`. Other combinations yield `unknown`, including repository-only access and contradictory evidence.

@@ -16,6 +16,19 @@ from config import DEFAULTS
 from typing import Dict, Tuple, List
 import html
 import unicodedata
+from langdetect import DetectorFactory, LangDetectException, detect_langs
+
+DetectorFactory.seed = 0
+
+# Preferred classifications from Pure's research-outputs/allowed-languages.
+LANGUAGE_LOCALES = {
+    locale.split("_")[0]: locale for locale in (
+        "en_GB nl_NL de_DE fr_FR es_ES it_IT ar_SA he_IL pl_PL pt_PT ru_RU is_IS "
+        "ca_ES lv_LV bs_BA et_EE ko_KR hr_HR fa_IR tg_TJ cs_CZ uk_UA hu_HU lt_LT "
+        "ro_RO sk_SK sl_SI vi_VN id_ID cy_GB ga_IE lad mul"
+    ).split()
+}
+
 
 
 # # ######################################################
@@ -77,7 +90,7 @@ def get_jsons_from_open_alex(dois):
     return all_responses
 
 def extract_journal_issn(publication):
-    primary_location = publication.get('primary_location', {})
+    primary_location = publication.get('primary_location') or {}
     source = primary_location.get('source', {})
     if source:
         return source.get('issn_l', 'No ISSN')
@@ -92,10 +105,59 @@ def extract_keywords(publication):
     return extracted_keywords
 
 
-def extract_open_access(open_access):
-    status = open_access.get('status', {})
-    return status
+def reconstruct_abstract(index):
+    if not isinstance(index, dict):
+        return ""
+    words = {}
+    for word, positions in index.items():
+        if not isinstance(word, str) or not isinstance(positions, list):
+            return ""
+        for pos in positions:
+            if type(pos) is not int or pos < 0 or pos in words:
+                return ""
+            words[pos] = word
+    if not words or max(words) != len(words) - 1:
+        return ""
+    return " ".join(words[i] for i in range(len(words)))
 
+
+def article_metadata(publication, doi):
+    abstract = reconstruct_abstract(publication.get("abstract_inverted_index"))
+    english = False
+    if len(abstract.split()) >= 8:
+        try:
+            language = detect_langs(abstract)[0]
+            english = language.lang == "en" and language.prob >= 0.95
+        except LangDetectException:
+            pass
+
+    biblio = publication.get("biblio") or {}
+    pages = [str(biblio[k]).strip() for k in ("first_page", "last_page") if biblio.get(k)]
+    locale = LANGUAGE_LOCALES.get(publication.get("language"))
+    return {
+        "abstract": html.escape(abstract) if english else "",
+        "abstract_for_review": "" if english else abstract,
+        "pages": "-".join(dict.fromkeys(pages)),
+        "doi_access": doi_access(publication, doi),
+        "language_uri": "/dk/atira/pure/core/languages/" + locale if locale else DEFAULTS["language_uri"],
+    }
+
+
+def doi_access(publication, doi):
+    location = publication.get("primary_location") or {}
+    source = location.get("source") or {}
+    landing = (location.get("landing_page_url") or "").lower()
+    doi_urls = {scheme + host + "/" + doi.lower()
+                for scheme in ("https://", "http://") for host in ("doi.org", "dx.doi.org")}
+    if (landing not in doi_urls or source.get("type") != "journal"
+            or location.get("version") != "publishedVersion"):
+        return "unknown"
+    status = (publication.get("open_access") or {}).get("oa_status")
+    if location.get("is_oa") is True and status in {"gold", "diamond", "hybrid", "bronze"}:
+        return "open"
+    if location.get("is_oa") is False and status == "closed":
+        return "closed"
+    return "unknown"
 
 
 def clean_title(title: str) -> str:
@@ -148,8 +210,6 @@ def transform_openalex_to_df(openalex_data: Dict) -> Tuple[pd.DataFrame, pd.Data
             publication_date = publication.get('publication_date', '')
             year, month, day = extract_date_components(publication_date) if publication_date else (None, None, None)
             contributors = parse_contributors(publication.get('authorships', []))
-            language = publication.get('language') or ''
-            open_access = extract_open_access(publication.get('open_access'))
             keywords = extract_keywords(publication)
             issn = extract_journal_issn(publication)
             title = clean_title(title_raw)
@@ -173,7 +233,7 @@ def transform_openalex_to_df(openalex_data: Dict) -> Tuple[pd.DataFrame, pd.Data
                 'research_output_id': publication.get('id', 'No id'),
                 'title': title,
                 'type': typeb,  # was mistakenly using undefined `type`
-                'peer_review': DEFAULTS['peer_review'],
+                'peer_review': DEFAULTS.getboolean('peer_review'),
                 'doi': doi,
                 'publication_date': publication_date,
                 'submission_year': year,
@@ -186,7 +246,8 @@ def transform_openalex_to_df(openalex_data: Dict) -> Tuple[pd.DataFrame, pd.Data
                 'language_term': 'Undefined/Unknown',
                 'language_uri': DEFAULTS['language_uri'],
                 'visibility_key': DEFAULTS['visibility_key'],
-                'workflow_step': DEFAULTS['workflow_step']
+                'workflow_step': DEFAULTS['workflow_step'],
+                **(article_metadata(publication, doi) if typeb == 'article' else {})
             })
 
         except Exception as e:
